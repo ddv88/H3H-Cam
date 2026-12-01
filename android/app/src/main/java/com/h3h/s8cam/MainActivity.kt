@@ -17,7 +17,6 @@ import android.widget.*
 import org.json.JSONObject
 import java.util.Locale
 
-/** The phone is controlled by Windows so two setting screens cannot conflict. */
 open class MainActivity : androidx.activity.ComponentActivity() {
     private var pairing = false
     private var pairingTarget: WifiPairTarget? = null
@@ -78,6 +77,30 @@ open class MainActivity : androidx.activity.ComponentActivity() {
             this.text = text
             setOnClickListener { action() }
         }, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(8) })
+    }
+
+    private fun addRootUnlock(visibleCameras: Int) {
+        val ru = resources.configuration.locales[0].language == "ru"
+        val note = addText(
+            if (ru) "Камер видно приложению: $visibleCameras. Скрытые камеры можно открыть с root (до перезагрузки телефона)."
+            else "Cameras visible to the app: $visibleCameras. Hidden cameras can be unlocked with root (until the phone reboots).",
+            12f
+        )
+        addButton(if (ru) "Показать скрытые камеры (root)" else "Unlock hidden cameras (root)") {
+            if (StreamStats.running) {
+                note.text = if (ru) "Сначала остановите поток." else "Stop the stream first."
+                return@addButton
+            }
+            note.text = if (ru) "Запрос root… подтвердите на экране." else "Requesting root… confirm on screen."
+            Thread {
+                val result = RootCameraUnlock.run(this)
+                runOnUiThread {
+                    note.text = result.message
+                    // A fresh process is needed to re-read the camera id list and the property.
+                    if (result.ok) ui.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 3000)
+                }
+            }.start()
+        }
     }
 
     private fun buildUi() {
@@ -162,6 +185,7 @@ open class MainActivity : androidx.activity.ComponentActivity() {
         val wifiIp = WifiNetBinder.localWifiIpv4(this)
         val ipLine = if (wifiIp != null) " · Wi-Fi IP: $wifiIp" else ""
         addText(getString(R.string.camera_catalog_summary, routes.size, modeCount, sixtyCount) + ipLine)
+        addRootUnlock(routes.size)
 
         status = addText(if (StreamStats.running) UiLanguage.state(this@MainActivity, StreamStats.state) else
             getString(R.string.ready_hint), 16f, Color.WHITE)
@@ -243,56 +267,56 @@ open class MainActivity : androidx.activity.ComponentActivity() {
                     soTimeout = 2500
                     WifiNetBinder.bind(applicationContext, this)
                 }.use { socket ->
-                val pingObj = JSONObject()
-                    .put("model", Build.MODEL ?: "Android")
-                    .put("manufacturer", Build.MANUFACTURER ?: "Android")
-                    .put("phone_port", WifiPhoneBeacon.PHONE_PORT)
-                WifiNetBinder.localWifiIpv4(applicationContext)?.let { pingObj.put("phone_ip", it) }
-                val pingBytes = ("H3HCAM_DISCOVERY_PING " + pingObj.toString()).toByteArray(Charsets.UTF_8)
+                    val pingObj = JSONObject()
+                        .put("model", Build.MODEL ?: "Android")
+                        .put("manufacturer", Build.MANUFACTURER ?: "Android")
+                        .put("phone_port", WifiPhoneBeacon.PHONE_PORT)
+                    WifiNetBinder.localWifiIpv4(applicationContext)?.let { pingObj.put("phone_ip", it) }
+                    val pingBytes = ("H3HCAM_DISCOVERY_PING " + pingObj.toString()).toByteArray(Charsets.UTF_8)
 
-                var sentOk = false
-                var sendErr: Exception? = null
-                for (bcast in WifiNetBinder.wifiBroadcastAddresses(applicationContext)) {
-                    for (pcPort in intArrayOf(5005, 5015, 5025)) {
-                        try {
-                            socket.send(java.net.DatagramPacket(pingBytes, pingBytes.size, bcast, pcPort))
-                            sentOk = true
-                        } catch (ex: Exception) {
-                            sendErr = ex
-                        }
-                    }
-                }
-                if (!sentOk && sendErr != null) throw sendErr!!
-
-                val buf = ByteArray(2048)
-                val packet = java.net.DatagramPacket(buf, buf.size)
-                val deadline = System.currentTimeMillis() + 2500
-                while (System.currentTimeMillis() < deadline) {
-                    socket.receive(packet)
-                    val reply = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                    if (reply.contains("H3HCAM_PONG") || reply.contains("H3HCAM_BEACON")) {
-                        val jsonStart = reply.indexOf('{')
-                        if (jsonStart >= 0) {
-                            val obj = JSONObject(reply.substring(jsonStart))
-                            val pcName = obj.optString("pc_name", getString(R.string.computer))
-                            val rawPcIp = obj.optString("pc_ip", "").trim()
-                            val pcIp = if (rawPcIp.isNotEmpty() && rawPcIp != "127.0.0.1" && rawPcIp != "0.0.0.0") rawPcIp else (packet.address.hostAddress ?: "")
-
-                            ui.post {
-                                if (isFinishing || isDestroyed) return@post
-                                status.text = getString(R.string.wifi_found, pcName, pcIp)
-                                val dialog = android.app.AlertDialog.Builder(this)
-                                    .setTitle(getString(R.string.wifi_found_title))
-                                    .setMessage(getString(R.string.wifi_use_qr, pcName))
-                                    .setPositiveButton(android.R.string.ok, null)
-                                    .setNegativeButton(getString(R.string.cancel), null)
-                                    .create()
-                                dialog.show()
+                    var sentOk = false
+                    var sendErr: Exception? = null
+                    for (bcast in WifiNetBinder.wifiBroadcastAddresses(applicationContext)) {
+                        for (pcPort in intArrayOf(5005, 5015, 5025)) {
+                            try {
+                                socket.send(java.net.DatagramPacket(pingBytes, pingBytes.size, bcast, pcPort))
+                                sentOk = true
+                            } catch (ex: Exception) {
+                                sendErr = ex
                             }
-                            return@Thread
                         }
                     }
-                }
+                    if (!sentOk && sendErr != null) throw sendErr!!
+
+                    val buf = ByteArray(2048)
+                    val packet = java.net.DatagramPacket(buf, buf.size)
+                    val deadline = System.currentTimeMillis() + 2500
+                    while (System.currentTimeMillis() < deadline) {
+                        socket.receive(packet)
+                        val reply = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                        if (reply.contains("H3HCAM_PONG") || reply.contains("H3HCAM_BEACON")) {
+                            val jsonStart = reply.indexOf('{')
+                            if (jsonStart >= 0) {
+                                val obj = JSONObject(reply.substring(jsonStart))
+                                val pcName = obj.optString("pc_name", getString(R.string.computer))
+                                val rawPcIp = obj.optString("pc_ip", "").trim()
+                                val pcIp = if (rawPcIp.isNotEmpty() && rawPcIp != "127.0.0.1" && rawPcIp != "0.0.0.0") rawPcIp else (packet.address.hostAddress ?: "")
+
+                                ui.post {
+                                    if (isFinishing || isDestroyed) return@post
+                                    status.text = getString(R.string.wifi_found, pcName, pcIp)
+                                    val dialog = android.app.AlertDialog.Builder(this)
+                                        .setTitle(getString(R.string.wifi_found_title))
+                                        .setMessage(getString(R.string.wifi_use_qr, pcName))
+                                        .setPositiveButton(android.R.string.ok, null)
+                                        .setNegativeButton(getString(R.string.cancel), null)
+                                        .create()
+                                    dialog.show()
+                                }
+                                return@Thread
+                            }
+                        }
+                    }
                 }
                 ui.post { if (!isFinishing && !isDestroyed) status.text = getString(R.string.wifi_no_response) }
             } catch (e: Exception) {
@@ -470,5 +494,4 @@ open class MainActivity : androidx.activity.ComponentActivity() {
     }
 }
 
-/** Only ADB shell/system can invoke this entry point (manifest DUMP permission). */
 class ControlActivity : MainActivity()
