@@ -9,7 +9,7 @@
 <img width="1134" height="899" alt="noroot-root-android" src="https://github.com/user-attachments/assets/d67957ba-33b2-4ad6-bd0c-e84d9725fe98" />
 
 
-<img width="1081" height="410" alt="noroot-root" src="https://github.com/user-attachments/assets/9511688f-11cb-4584-bfeb-69c7e41448e4" />
+<img width="1081" height="381" alt="727955608-9511688f-11cb-4584-bfeb-69c7e41448e4" src="https://github.com/user-attachments/assets/19d8b9f8-60b5-4c84-a3a4-7ab807e656b6" />
 
 На части телефонов (проверено на ASUS Zenfone 7, `ASUS_I002D`) драйвер камеры отдаёт стороннему приложению только 30 FPS,
 хотя встроенная камера пишет 60 FPS в обычной (не high-speed) сессии. Разница в **настройках сессии**: режим работы
