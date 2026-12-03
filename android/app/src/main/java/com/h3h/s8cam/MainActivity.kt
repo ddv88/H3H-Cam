@@ -79,6 +79,26 @@ open class MainActivity : androidx.activity.ComponentActivity() {
         }, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(8) })
     }
 
+    private fun addCameraReport() {
+        val ru = resources.configuration.locales[0].language == "ru"
+        val note = addText(
+            if (ru) "Отчёт о камерах (параметры, возможности, журнал сессий) для поиска настроек 60 FPS. Сохраняется в Загрузки/H3H-CAM. Запустите поток и создайте отчёт сразу после проверки."
+            else "Camera report (parameters, capabilities, session log) for finding 60 FPS settings. Saved to Downloads/H3H-CAM. Start a stream and create the report right after the test.",
+            12f
+        )
+        addButton(if (ru) "Сохранить отчёт о камерах" else "Save camera report") {
+            note.text = if (ru) "Сбор данных…" else "Collecting…"
+            Thread {
+                val text = try {
+                    (if (ru) "Сохранено: " else "Saved: ") + CameraReport.save(this)
+                } catch (e: Throwable) {
+                    (if (ru) "Ошибка: " else "Error: ") + e.message
+                }
+                runOnUiThread { note.text = text }
+            }.start()
+        }
+    }
+
     private fun addRootUnlock(visibleCameras: Int) {
         val ru = resources.configuration.locales[0].language == "ru"
         val note = addText(
@@ -186,6 +206,7 @@ open class MainActivity : androidx.activity.ComponentActivity() {
         val ipLine = if (wifiIp != null) " · Wi-Fi IP: $wifiIp" else ""
         addText(getString(R.string.camera_catalog_summary, routes.size, modeCount, sixtyCount) + ipLine)
         addRootUnlock(routes.size)
+        addCameraReport()
 
         status = addText(if (StreamStats.running) UiLanguage.state(this@MainActivity, StreamStats.state) else
             getString(R.string.ready_hint), 16f, Color.WHITE)
@@ -267,56 +288,56 @@ open class MainActivity : androidx.activity.ComponentActivity() {
                     soTimeout = 2500
                     WifiNetBinder.bind(applicationContext, this)
                 }.use { socket ->
-                    val pingObj = JSONObject()
-                        .put("model", Build.MODEL ?: "Android")
-                        .put("manufacturer", Build.MANUFACTURER ?: "Android")
-                        .put("phone_port", WifiPhoneBeacon.PHONE_PORT)
-                    WifiNetBinder.localWifiIpv4(applicationContext)?.let { pingObj.put("phone_ip", it) }
-                    val pingBytes = ("H3HCAM_DISCOVERY_PING " + pingObj.toString()).toByteArray(Charsets.UTF_8)
+                val pingObj = JSONObject()
+                    .put("model", Build.MODEL ?: "Android")
+                    .put("manufacturer", Build.MANUFACTURER ?: "Android")
+                    .put("phone_port", WifiPhoneBeacon.PHONE_PORT)
+                WifiNetBinder.localWifiIpv4(applicationContext)?.let { pingObj.put("phone_ip", it) }
+                val pingBytes = ("H3HCAM_DISCOVERY_PING " + pingObj.toString()).toByteArray(Charsets.UTF_8)
 
-                    var sentOk = false
-                    var sendErr: Exception? = null
-                    for (bcast in WifiNetBinder.wifiBroadcastAddresses(applicationContext)) {
-                        for (pcPort in intArrayOf(5005, 5015, 5025)) {
-                            try {
-                                socket.send(java.net.DatagramPacket(pingBytes, pingBytes.size, bcast, pcPort))
-                                sentOk = true
-                            } catch (ex: Exception) {
-                                sendErr = ex
-                            }
+                var sentOk = false
+                var sendErr: Exception? = null
+                for (bcast in WifiNetBinder.wifiBroadcastAddresses(applicationContext)) {
+                    for (pcPort in intArrayOf(5005, 5015, 5025)) {
+                        try {
+                            socket.send(java.net.DatagramPacket(pingBytes, pingBytes.size, bcast, pcPort))
+                            sentOk = true
+                        } catch (ex: Exception) {
+                            sendErr = ex
                         }
                     }
-                    if (!sentOk && sendErr != null) throw sendErr!!
+                }
+                if (!sentOk && sendErr != null) throw sendErr!!
 
-                    val buf = ByteArray(2048)
-                    val packet = java.net.DatagramPacket(buf, buf.size)
-                    val deadline = System.currentTimeMillis() + 2500
-                    while (System.currentTimeMillis() < deadline) {
-                        socket.receive(packet)
-                        val reply = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                        if (reply.contains("H3HCAM_PONG") || reply.contains("H3HCAM_BEACON")) {
-                            val jsonStart = reply.indexOf('{')
-                            if (jsonStart >= 0) {
-                                val obj = JSONObject(reply.substring(jsonStart))
-                                val pcName = obj.optString("pc_name", getString(R.string.computer))
-                                val rawPcIp = obj.optString("pc_ip", "").trim()
-                                val pcIp = if (rawPcIp.isNotEmpty() && rawPcIp != "127.0.0.1" && rawPcIp != "0.0.0.0") rawPcIp else (packet.address.hostAddress ?: "")
+                val buf = ByteArray(2048)
+                val packet = java.net.DatagramPacket(buf, buf.size)
+                val deadline = System.currentTimeMillis() + 2500
+                while (System.currentTimeMillis() < deadline) {
+                    socket.receive(packet)
+                    val reply = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    if (reply.contains("H3HCAM_PONG") || reply.contains("H3HCAM_BEACON")) {
+                        val jsonStart = reply.indexOf('{')
+                        if (jsonStart >= 0) {
+                            val obj = JSONObject(reply.substring(jsonStart))
+                            val pcName = obj.optString("pc_name", getString(R.string.computer))
+                            val rawPcIp = obj.optString("pc_ip", "").trim()
+                            val pcIp = if (rawPcIp.isNotEmpty() && rawPcIp != "127.0.0.1" && rawPcIp != "0.0.0.0") rawPcIp else (packet.address.hostAddress ?: "")
 
-                                ui.post {
-                                    if (isFinishing || isDestroyed) return@post
-                                    status.text = getString(R.string.wifi_found, pcName, pcIp)
-                                    val dialog = android.app.AlertDialog.Builder(this)
-                                        .setTitle(getString(R.string.wifi_found_title))
-                                        .setMessage(getString(R.string.wifi_use_qr, pcName))
-                                        .setPositiveButton(android.R.string.ok, null)
-                                        .setNegativeButton(getString(R.string.cancel), null)
-                                        .create()
-                                    dialog.show()
-                                }
-                                return@Thread
+                            ui.post {
+                                if (isFinishing || isDestroyed) return@post
+                                status.text = getString(R.string.wifi_found, pcName, pcIp)
+                                val dialog = android.app.AlertDialog.Builder(this)
+                                    .setTitle(getString(R.string.wifi_found_title))
+                                    .setMessage(getString(R.string.wifi_use_qr, pcName))
+                                    .setPositiveButton(android.R.string.ok, null)
+                                    .setNegativeButton(getString(R.string.cancel), null)
+                                    .create()
+                                dialog.show()
                             }
+                            return@Thread
                         }
                     }
+                }
                 }
                 ui.post { if (!isFinishing && !isDestroyed) status.text = getString(R.string.wifi_no_response) }
             } catch (e: Exception) {

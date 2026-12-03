@@ -140,6 +140,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
     public event Action<bool>? PreviewChanged;
     public event Action<byte[], int, int>? PreviewFrame;
     public bool Running => lifetime != null;
+    public IReadOnlyList<AdbDevice> DiscoveredDevices => adb.Devices;
     public bool RequiresRestart(Settings next) => requestedSettings.RequiresStreamRestart(next);
     public long SpoutFrames => virtualCamera?.SpoutFrames ?? 0;
     public long GpuDroppedFrames => virtualCamera?.GpuDroppedFrames ?? 0;
@@ -155,7 +156,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
     public int? PreviewProcessId => settings.Preview && SharedPreview ? 1 : previewDecoder?.Alive == true ? 1 : ffplay?.Id;
 
     private VirtualCameraOutput CreateVirtualCamera(CancellationToken ct) {
-        var output = new VirtualCameraOutput(settings, null, ct, log);
+        var output = new VirtualCameraOutput(settings, null, ct, log, onRequestIdr: RequestIdr);
         output.SetPreviewEnabled(settings.Preview && previewActive);
         output.PreviewFrame += (frame, w, h) => {
             if (settings.Preview && ReferenceEquals(virtualCamera, output)) PreviewFrame?.Invoke(frame, w, h);
@@ -523,7 +524,8 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
                 catch (FileNotFoundException) { log(L.Get("s_39f3458b20c1")); }
             }
             settings.FfmpegPath = ToolPaths.Find("ffmpeg.exe", settings.FfmpegPath);
-            if (settings.Preview) settings.FfplayPath = ToolPaths.Find("ffplay.exe", settings.FfplayPath);
+            // ffplay.exe опционален: встроенное превью работает через ffmpeg, а ffplay нужен только для отдельного окна.
+            if (settings.Preview) settings.FfplayPath = ToolPaths.TryFind("ffplay.exe", settings.FfplayPath) ?? "";
             // ADB resolves the actual phone endpoint and local route into this runtime snapshot.
             adb.UpdateSettings(settings);
 
@@ -775,7 +777,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
         previewGeneration = Volatile.Read(ref sourceGeneration);
         if (previewDecoder == null) {
             try {
-                previewDecoder = new PreviewDecoder(settings, null, log);
+                previewDecoder = new PreviewDecoder(settings, null, log, onRequestIdr: RequestIdr);
                 previewDecoder.FrameReady += (buf, w, h) => PreviewFrame?.Invoke(buf, w, h);
             } catch (Exception ex) {
                 log("PreviewDecoder error: " + ex.Message);

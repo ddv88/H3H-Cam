@@ -13,7 +13,7 @@ object RootCameraUnlock {
 
     private fun suOnce(command: String, timeoutSec: Long, interactive: Boolean): Out? = try {
         val p = if (interactive) ProcessBuilder("su").redirectErrorStream(true).start()
-        else ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+                else ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         if (interactive) {
             p.outputStream.bufferedWriter().use { w -> w.write(command); w.write("\nexit\n") }
         }
@@ -79,6 +79,8 @@ object RootCameraUnlock {
         val packages = current.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         var droppedNote = ""
         if (context.packageName !in packages) {
+            // Non-"ro." system properties cannot hold more than 91 characters (PROP_VALUE_MAX is 92 incl. NUL).
+            // Put this package first, then keep the existing entries in order for as long as they fit.
             val maxLen = 91
             val kept = ArrayList<String>()
             val dropped = ArrayList<String>()
@@ -102,7 +104,7 @@ object RootCameraUnlock {
             val set = su("resetprop $PROP '$value' 2>&1 || setprop $PROP '$value' 2>&1")
             if (set == null || set.code != 0) {
                 return Result(false, t("Не удалось записать свойство. ", "Could not write the property. ") +
-                        set?.text?.trim().orEmpty().take(120))
+                    set?.text?.trim().orEmpty().take(120))
             }
         }
         val after = su("getprop $PROP")?.text?.trim().orEmpty()

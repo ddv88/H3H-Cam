@@ -40,6 +40,7 @@ object CameraCatalog {
     private val commonFps = listOf(15, 24, 25, 30, 50, 60)
 
     fun list(context: Context, cameraApi: String = "auto"): List<CameraRoute> {
+        DeviceProfiles.attach(context)
         if (cameraApi == "camera1") {
             val legacyRoutes = listLegacy()
             if (legacyRoutes.isNotEmpty()) return legacyRoutes
@@ -202,6 +203,24 @@ object CameraCatalog {
             ?.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
     } catch (_: Exception) { emptyList() }
 
+    /** True when a DeviceProfiles recipe applies to this device: then 60 FPS is offered as a regular session. */
+    internal fun experimentCustomHfr(): Boolean = DeviceProfiles.active() != null
+
+    /**
+     * EXPERIMENT 3. ASUS_I002D publishes a vendor table "org.quic.camera2.customhfrfps.info.CustomHFRFpsTable"
+     * (triples width, height, fps) of sizes that support a 60 FPS *regular* session, although the standard
+     * CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES stop at 30. The table is real hardware data, not a made-up range.
+     */
+    internal fun customHfr60(c: CameraCharacteristics, width: Int, height: Int): Boolean = try {
+        val key = CameraCharacteristics.Key("org.quic.camera2.customhfrfps.info.CustomHFRFpsTable", IntArray::class.java)
+        val table = c.get(key)
+        table != null && (0..table.size - 3 step 3).any {
+            table[it] == width && table[it + 1] == height && table[it + 2] == 60
+        }
+    } catch (_: Throwable) {
+        false
+    }
+
     private fun supportedFps(
         c: CameraCharacteristics,
         size: Size,
@@ -255,7 +274,12 @@ object CameraCatalog {
             H264Encoder.supports(size.width, size.height, 60)) {
             regular += 60
         }
-        return regular.distinct().sorted() to highSpeed
+        // EXPERIMENT 3: prefer the vendor 60 FPS regular session (working 3A) over constrained high-speed.
+        val customHfr = !textureOnly && 60 !in regular && experimentCustomHfr() &&
+            customHfr60(c, size.width, size.height) && H264Encoder.supports(size.width, size.height, 60)
+        if (customHfr) regular += 60
+        val highSpeedFinal = if (customHfr) highSpeed.filter { it != 60 } else highSpeed
+        return regular.distinct().sorted() to highSpeedFinal
     }
 
     internal fun filterSupportedFps(
